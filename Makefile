@@ -51,7 +51,7 @@ SRC_FILES += \
   $(PROJ_DIR)/button.c \
   $(PROJ_DIR)/pwm.c \
   $(PROJ_DIR)/color.c \
-   $(PROJ_DIR)/input_mode.c \
+  $(PROJ_DIR)/input_mode.c \
   $(PROJ_DIR)/storage.c \
   $(SDK_ROOT)/modules/nrfx/drivers/src/nrfx_nvmc.c \
   $(SDK_ROOT)/modules/nrfx/mdk/system_nrf52840.c \
@@ -178,7 +178,6 @@ $(DFU_PACKAGE): $(OUTPUT_DIRECTORY)/nrf52840_xxaa.hex
 		--hw-version 52 \
 		--application-version 1 \
 		--sd-req 0x102 \
-		--sd-id 0x102 \
 		--application $< \
 		$@
 
