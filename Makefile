@@ -52,6 +52,8 @@ SRC_FILES += \
   $(PROJ_DIR)/pwm.c \
   $(PROJ_DIR)/color.c \
    $(PROJ_DIR)/input_mode.c \
+  $(PROJ_DIR)/storage.c \
+  $(SDK_ROOT)/modules/nrfx/drivers/src/nrfx_nvmc.c \
   $(SDK_ROOT)/modules/nrfx/mdk/system_nrf52840.c \
 
 # Include folders common to all targets

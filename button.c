@@ -1,13 +1,10 @@
+
 #include "button.h"
 #include "nrf_gpio.h"
 #include "nrfx_gpiote.h"
 #include "app_error.h"
 #include "app_timer.h"
 #include "pwm.h"
-#include "nrf_log.h"
-#include "nrf_log_ctrl.h"
-#include "nrf_log_default_backends.h"
-#include "nrf_log_backend_usb.h"
 #include "input_mode.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,7 +22,10 @@ APP_TIMER_DEF(debounce_timer);
 APP_TIMER_DEF(hold_confirm_timer);
 APP_TIMER_DEF(hold_timer);
 
+static volatile bool button_is_pressed = false;
+
 static volatile uint8_t click_count = 0;
+
 static volatile bool hold_active = false;
 
 static void enable_button_irq(void)
@@ -33,9 +33,21 @@ static void enable_button_irq(void)
     nrfx_gpiote_in_event_enable(BUTTON_1, true);
 }
 
+static void stop_timer(app_timer_id_t timer)
+{
+    ret_code_t err_code = app_timer_stop(timer);
+
+    if (err_code != NRF_SUCCESS &&
+        err_code != NRF_ERROR_INVALID_STATE)
+    {
+        APP_ERROR_CHECK(err_code);
+    }
+}
+
 static void double_click_timeout(void * p_context)
 {
     (void)p_context;
+
     click_count = 0;
 }
 
@@ -43,110 +55,169 @@ static void hold_timeout(void * p_context)
 {
     (void)p_context;
 
-    if (nrf_gpio_pin_read(BUTTON_1) != IS_PRESSED)
+    if (!button_is_pressed || !hold_active)
     {
-        hold_active = false;
-        app_timer_stop(hold_timer);
-        enable_button_irq();
+        stop_timer(hold_timer);
         return;
     }
 
     pwm_hold_tick();
 }
+
 
 static void hold_confirm_timeout(void * p_context)
 {
     (void)p_context;
-
-    if (nrf_gpio_pin_read(BUTTON_1) != IS_PRESSED)
+    if (!button_is_pressed ||
+        nrf_gpio_pin_read(BUTTON_1) != IS_PRESSED)
     {
-        enable_button_irq();
         return;
     }
 
     hold_active = true;
-    click_count = 0;
-    app_timer_stop(double_click_timer);
 
-    ret_code_t err_code = app_timer_start(hold_timer, APP_TIMER_TICKS(HOLD_TICK_MS), NULL);
+    click_count = 0;
+    stop_timer(double_click_timer);
+
+    ret_code_t err_code = app_timer_start(
+        hold_timer,
+        APP_TIMER_TICKS(HOLD_TICK_MS),
+        NULL
+    );
     APP_ERROR_CHECK(err_code);
 
     pwm_hold_tick();
 }
+
+static void register_click(void)
+{
+    click_count++;
+
+    if (click_count == 1)
+    {
+        ret_code_t err_code = app_timer_start(
+            double_click_timer,
+            APP_TIMER_TICKS(DOUBLE_CLICK_MS),
+            NULL
+        );
+        APP_ERROR_CHECK(err_code);
+    }
+    else if (click_count == 2)
+    {
+        stop_timer(double_click_timer);
+
+        click_count = 0;
+
+        next_mode();
+
+        if (current_mode == MODE_IDLE)
+        {
+            pwm_save_request();
+        }
+    }
+}
+
 
 static void debounce_timeout(void * p_context)
 {
     (void)p_context;
 
-    if (nrf_gpio_pin_read(BUTTON_1) != IS_PRESSED)
+    bool pressed = (nrf_gpio_pin_read(BUTTON_1) == IS_PRESSED);
+    if (pressed == button_is_pressed)
     {
         enable_button_irq();
         return;
     }
+    button_is_pressed = pressed;
 
-    ret_code_t err_code = app_timer_start(hold_confirm_timer, APP_TIMER_TICKS(HOLD_CONFIRM_MS), NULL);
-    APP_ERROR_CHECK(err_code);
+    if (pressed)
+    {
+        register_click();
+        ret_code_t err_code = app_timer_start(
+            hold_confirm_timer,
+            APP_TIMER_TICKS(HOLD_CONFIRM_MS),
+            NULL
+        );
+        APP_ERROR_CHECK(err_code);
+    }
+    else
+    {
+
+        stop_timer(hold_confirm_timer);
+
+        if (hold_active)
+        {
+            hold_active = false;
+            stop_timer(hold_timer);
+        }
+    }
+
     enable_button_irq();
 }
 
-static void button_handler(nrfx_gpiote_pin_t pin,
-                           nrf_gpiote_polarity_t action)
-{
-    (void)action;
 
-    if (nrf_gpio_pin_read(pin) != IS_PRESSED)
-    {
-        return;
-    }
+static void button_handler(
+    nrfx_gpiote_pin_t pin,
+    nrf_gpiote_polarity_t action)
+{
+    (void)pin;
+    (void)action;
 
     nrfx_gpiote_in_event_disable(BUTTON_1);
 
-    ret_code_t err_code = app_timer_start(debounce_timer, APP_TIMER_TICKS(DEBOUNCE_MS), NULL);
+    ret_code_t err_code = app_timer_start(
+        debounce_timer,
+        APP_TIMER_TICKS(DEBOUNCE_MS),
+        NULL
+    );
     APP_ERROR_CHECK(err_code);
-
-    NRF_LOG_INFO("Click");
-
-    click_count++;
-
-    if (click_count == 1)
-    {
-        app_timer_start(double_click_timer, APP_TIMER_TICKS(DOUBLE_CLICK_MS), NULL);
-    }
-    else if (click_count == 2)
-    {
-        NRF_LOG_INFO("Double click");
-
-        app_timer_stop(double_click_timer);
-        click_count = 0;
-
-        next_mode();
-        NRF_LOG_INFO("Mode: %d", (unsigned int)current_mode);
-    }
 }
 
 void button_init(void)
 {
     ret_code_t err_code;
 
-    err_code = app_timer_create(&double_click_timer, APP_TIMER_MODE_SINGLE_SHOT, double_click_timeout);
+    err_code = app_timer_create(
+        &double_click_timer,
+        APP_TIMER_MODE_SINGLE_SHOT,
+        double_click_timeout
+    );
     APP_ERROR_CHECK(err_code);
 
-    err_code = app_timer_create(&debounce_timer, APP_TIMER_MODE_SINGLE_SHOT, debounce_timeout);
+    err_code = app_timer_create(
+        &debounce_timer,
+        APP_TIMER_MODE_SINGLE_SHOT,
+        debounce_timeout
+    );
     APP_ERROR_CHECK(err_code);
 
-    err_code = app_timer_create(&hold_confirm_timer, APP_TIMER_MODE_SINGLE_SHOT, hold_confirm_timeout);
+    err_code = app_timer_create(
+        &hold_confirm_timer,
+        APP_TIMER_MODE_SINGLE_SHOT,
+        hold_confirm_timeout
+    );
     APP_ERROR_CHECK(err_code);
 
-    err_code = app_timer_create(&hold_timer, APP_TIMER_MODE_REPEATED, hold_timeout);
+    err_code = app_timer_create(
+        &hold_timer,
+        APP_TIMER_MODE_REPEATED,
+        hold_timeout
+    );
     APP_ERROR_CHECK(err_code);
 
     err_code = nrfx_gpiote_init();
     APP_ERROR_CHECK(err_code);
 
-    nrfx_gpiote_in_config_t config = NRFX_GPIOTE_CONFIG_IN_SENSE_TOGGLE(true);
+    nrfx_gpiote_in_config_t config =
+        NRFX_GPIOTE_CONFIG_IN_SENSE_TOGGLE(true);
+
     config.pull = NRF_GPIO_PIN_PULLUP;
 
-    err_code = nrfx_gpiote_in_init(BUTTON_1, &config, button_handler);
+    err_code = nrfx_gpiote_in_init(
+        BUTTON_1,
+        &config,
+        button_handler
+    );
     APP_ERROR_CHECK(err_code);
 
     nrfx_gpiote_in_event_enable(BUTTON_1, true);

@@ -14,6 +14,13 @@
 #include "button.h"
 #include "pwm.h"
 
+static void idle_state_handle(void)
+{
+    __WFE();
+    __SEV();
+    __WFE();
+}
+
 static void logs_init(void)
 {
     ret_code_t err_code = NRF_LOG_INIT(NULL);
@@ -50,8 +57,10 @@ int main(void)
     NRF_LOG_INFO("Button initialized");
 
     while (true)
-{
-    LOG_BACKEND_USB_PROCESS();
-    NRF_LOG_PROCESS();
-}
+    {
+        LOG_BACKEND_USB_PROCESS();
+        NRF_LOG_PROCESS();
+        pwm_process();
+        idle_state_handle();
+    }
 }

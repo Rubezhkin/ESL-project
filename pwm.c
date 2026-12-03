@@ -9,6 +9,7 @@
 #include "nrf_log_backend_usb.h"
 #include "color.h"
 #include "input_mode.h"
+#include "storage.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -43,6 +44,8 @@ static nrf_pwm_sequence_t const pwm_sequence =
 };
 
 APP_TIMER_DEF(pwm_timer);
+
+static volatile bool save_requested = false;
 
 static uint16_t current_hue;
 static uint8_t  current_saturation = 100;
@@ -200,7 +203,25 @@ void pwm_init(void)
 
     APP_ERROR_CHECK(nrfx_pwm_init(&m_pwm0, &config, NULL));
 
-    current_hue = get_default_hue();
+    hsv_state_t saved;
+    if (storage_load_hsv(&saved))
+    {
+        current_hue        = saved.hue;
+        current_saturation = saved.saturation;
+        current_brightness = saved.brightness;
+        NRF_LOG_INFO("Loaded HSV: H=%u S=%u V=%u",
+                     (unsigned int)current_hue,
+                     (unsigned int)current_saturation,
+                     (unsigned int)current_brightness);
+    }
+    else
+    {
+        current_hue        = get_default_hue();
+        current_saturation = 100;
+        current_brightness = 100;
+        NRF_LOG_INFO("Using default HSV: H=%u S=100 V=100",
+                     (unsigned int)current_hue);
+    }
 
     update_pwm();
 
@@ -208,4 +229,25 @@ void pwm_init(void)
 
     APP_ERROR_CHECK(app_timer_create(&pwm_timer, APP_TIMER_MODE_REPEATED, pwm_timer_handler));
     app_timer_start(pwm_timer, PWM_INTERVAL, NULL);
+}
+
+
+void pwm_save_request(void)
+{
+    save_requested = true;
+}
+
+void pwm_process(void)
+{
+    if (!save_requested)
+    {
+        return;
+    }
+
+    save_requested = false;
+
+    if (!storage_save_hsv(current_hue, current_saturation, current_brightness))
+    {
+        NRF_LOG_ERROR("Color save failed");
+    }
 }
