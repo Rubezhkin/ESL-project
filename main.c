@@ -8,16 +8,18 @@
 #include "nrf_log.h"
 #include "nrf_log_ctrl.h"
 #include "nrf_log_default_backends.h"
-#include "nrf_log_backend_usb.h"
 
 #include "leds.h"
 #include "button.h"
 #include "pwm.h"
+#include "cli.h"
 
 static void idle_state_handle(void)
 {
-    __WFE();
-    __SEV();
+    if (NRF_LOG_PROCESS() == false)
+    {
+        cli_process();
+    }
     __WFE();
 }
 
@@ -31,6 +33,7 @@ static void logs_init(void)
 
 int main(void)
 {
+    cli_preinit();
     logs_init();
 
     NRF_LOG_INFO("Application started");
@@ -56,11 +59,15 @@ int main(void)
 
     NRF_LOG_INFO("Button initialized");
 
+    cli_init();
+
+    NRF_LOG_INFO("CLI initialized");
+
     while (true)
     {
-        LOG_BACKEND_USB_PROCESS();
         NRF_LOG_PROCESS();
         pwm_process();
+        cli_process();
         idle_state_handle();
     }
 }

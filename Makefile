@@ -54,7 +54,19 @@ SRC_FILES += \
   $(PROJ_DIR)/input_mode.c \
   $(PROJ_DIR)/storage.c \
   $(SDK_ROOT)/modules/nrfx/drivers/src/nrfx_nvmc.c \
+  $(PROJ_DIR)/cli.c \
   $(SDK_ROOT)/modules/nrfx/mdk/system_nrf52840.c \
+
+ESTC_USB_CLI_ENABLED ?= 1
+CFLAGS += -DESTC_USB_CLI_ENABLED=$(ESTC_USB_CLI_ENABLED)
+ASMFLAGS += -DESTC_USB_CLI_ENABLED=$(ESTC_USB_CLI_ENABLED)
+
+# When CLI is enabled it owns USB stack init so both CDC ACM classes
+# (log backend + CLI) can be registered before USBD is started.
+ifeq ($(ESTC_USB_CLI_ENABLED),1)
+CFLAGS += -DLOG_BACKEND_USB_INIT_STACK=0
+ASMFLAGS += -DLOG_BACKEND_USB_INIT_STACK=0
+endif
 
 # Include folders common to all targets
 INC_FOLDERS += \

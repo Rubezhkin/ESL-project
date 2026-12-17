@@ -1,9 +1,9 @@
-
 #include "button.h"
 #include "nrf_gpio.h"
 #include "nrfx_gpiote.h"
 #include "app_error.h"
 #include "app_timer.h"
+#include "nrf_power.h"
 #include "pwm.h"
 #include "input_mode.h"
 #include <stdbool.h>
@@ -16,11 +16,13 @@
 #define HOLD_CONFIRM_MS 700
 #define HOLD_TICK_MS 30
 #define DOUBLE_CLICK_MS 600
+#define DFU_HOLD_MS 3000
 
 APP_TIMER_DEF(double_click_timer);
 APP_TIMER_DEF(debounce_timer);
 APP_TIMER_DEF(hold_confirm_timer);
 APP_TIMER_DEF(hold_timer);
+APP_TIMER_DEF(dfu_hold_timer);
 
 static volatile bool button_is_pressed = false;
 
@@ -64,6 +66,18 @@ static void hold_timeout(void * p_context)
     pwm_hold_tick();
 }
 
+
+static void dfu_hold_timeout(void * p_context)
+{
+    (void)p_context;
+
+    if (button_is_pressed && nrf_gpio_pin_read(BUTTON_1) == IS_PRESSED)
+    {
+        /* Request DFU mode and reset into bootloader. */
+        NRF_POWER->GPREGRET = 0xB1;
+        NVIC_SystemReset();
+    }
+}
 
 static void hold_confirm_timeout(void * p_context)
 {
@@ -139,11 +153,19 @@ static void debounce_timeout(void * p_context)
             NULL
         );
         APP_ERROR_CHECK(err_code);
+
+        err_code = app_timer_start(
+            dfu_hold_timer,
+            APP_TIMER_TICKS(DFU_HOLD_MS),
+            NULL
+        );
+        APP_ERROR_CHECK(err_code);
     }
     else
     {
 
         stop_timer(hold_confirm_timer);
+        stop_timer(dfu_hold_timer);
 
         if (hold_active)
         {
@@ -202,6 +224,13 @@ void button_init(void)
         &hold_timer,
         APP_TIMER_MODE_REPEATED,
         hold_timeout
+    );
+    APP_ERROR_CHECK(err_code);
+
+    err_code = app_timer_create(
+        &dfu_hold_timer,
+        APP_TIMER_MODE_SINGLE_SHOT,
+        dfu_hold_timeout
     );
     APP_ERROR_CHECK(err_code);
 

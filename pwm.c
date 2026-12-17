@@ -232,6 +232,23 @@ void pwm_init(void)
 }
 
 
+void pwm_set_hsv(uint16_t hue, uint8_t saturation, uint8_t brightness)
+{
+    current_hue        = hue % 360;
+    current_saturation = saturation;
+    current_brightness = brightness;
+
+    update_pwm();
+    pwm_save_request();
+}
+
+void pwm_set_rgb(uint8_t red, uint8_t green, uint8_t blue)
+{
+    hsv_t hsv = rgb_to_hsv(red, green, blue);
+
+    pwm_set_hsv(hsv.H, hsv.S, hsv.V);
+}
+
 void pwm_save_request(void)
 {
     save_requested = true;
